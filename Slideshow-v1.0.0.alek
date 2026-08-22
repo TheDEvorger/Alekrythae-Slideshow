@@ -1,0 +1,1120 @@
+// ============================================================
+// ALEKRYTHAE SLIDESHOW v1.0.0
+// Core fallback discovery + manual/automatic slides + 24-animation non-repeating shuffle bag + multi-track audio + canonical emblem
+// ============================================================
+// window.__alekAssets is injected by Core.
+// Picture/ contains images; Music/ contains audio tracks.
+//
+// Controls:
+//   Left / Right Arrow : Previous / next slide
+//   Up Arrow           : Previous track
+//   Down Arrow         : Next track
+//   Space              : Pause / resume music
+// ============================================================
+
+// ======================== SETTINGS ========================
+
+const TRANSITION_DURATION_MS = 1200;
+const MUSIC_FADE_OUT_MS = 950;
+const MUSIC_FADE_IN_MS = 950;
+const MUSIC_END_FADE_TRIGGER_MS = 1100;
+const IMAGE_FIT = 'contain';
+const MUSIC_VOLUME = 0.75;
+const DEFAULT_SLIDE_SECONDS = 0; // Every application launch starts in manual mode.
+const ANIMATION_RECENT_GUARD = 8; // Keep the start of a refilled bag away from recently used animations.
+const EMBLEM_GLOW_SEGMENT_SECONDS = 1.5; // Equal t duration for each brightness transition. 4 segments = 6 seconds total.
+
+// ======================== CSS INJECTION ========================
+
+const styleEl = document.createElement('style');
+styleEl.textContent = `
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+html, body {
+  width:100%; height:100%; overflow:hidden;
+  background:#000; font-family:'Segoe UI',Arial,sans-serif;
+}
+
+#alek-intro {
+  position:fixed; inset:0; z-index:100;
+  display:flex; align-items:center; justify-content:center;
+  background:radial-gradient(ellipse at center, #060a18 0%, #000 100%);
+  cursor:default; transition:opacity .8s ease;
+}
+
+
+#alek-emblem-glow {
+  position:fixed; z-index:1999;
+  width:220px; height:74px;
+  pointer-events:none; user-select:none;
+  border-radius:999px;
+  background:
+    radial-gradient(ellipse at center,
+      rgba(255,255,255,.98) 0%,
+      rgba(255,255,255,.68) 16%,
+      rgba(248,250,255,.34) 34%,
+      rgba(240,246,255,.14) 52%,
+      rgba(232,240,255,.05) 68%,
+      rgba(255,255,255,0) 80%);
+  filter:blur(12px);
+  opacity:.08;
+  transform:scale(.92);
+  transform-origin:center center;
+  will-change:opacity, transform, filter, left, top, width, height;
+}
+
+#alek-emblem {
+  position:fixed; top:2px; left:8px; z-index:2000;
+  height:30px; width:auto; max-width:260px;
+  opacity:1; pointer-events:auto; user-select:none; cursor:pointer;
+  transform-origin:top left;
+  filter:brightness(1.00)
+         drop-shadow(0 0 4px rgba(255,255,255,.20))
+         drop-shadow(0 0 10px rgba(255,255,255,.16))
+         drop-shadow(0 0 22px rgba(248,250,255,.12))
+         drop-shadow(0 0 44px rgba(235,244,255,.09));
+  will-change:filter;
+}
+#alek-intro.hidden { opacity:0; pointer-events:none; }
+
+#alek-moon {
+  width:min(40vw, 40vh); height:min(40vw, 40vh);
+  object-fit:contain; border-radius:50%; cursor:pointer;
+  filter:drop-shadow(0 0 40px rgba(100,160,255,.5))
+         drop-shadow(0 0 80px rgba(60,120,220,.25));
+  animation:moonPulse 3s ease-in-out infinite, moonFloat 6s ease-in-out infinite;
+  transition:transform .5s ease;
+}
+#alek-moon:hover {
+  transform:scale(1.08);
+  filter:drop-shadow(0 0 60px rgba(100,180,255,.7))
+         drop-shadow(0 0 120px rgba(60,120,220,.4));
+}
+
+@keyframes moonPulse {
+  0%,100% { filter:drop-shadow(0 0 40px rgba(100,160,255,.5)) drop-shadow(0 0 80px rgba(60,120,220,.25)); }
+  50% { filter:drop-shadow(0 0 60px rgba(120,180,255,.7)) drop-shadow(0 0 100px rgba(70,140,240,.4)); }
+}
+@keyframes moonFloat {
+  0%,100% { transform:translateY(0); }
+  50% { transform:translateY(-12px); }
+}
+
+#alek-intro-hint {
+  position:absolute; bottom:12%; left:50%; transform:translateX(-50%);
+  color:rgba(140,180,255,.6); font-size:14px; letter-spacing:2px;
+  animation:hintBlink 2.5s ease-in-out infinite;
+}
+@keyframes hintBlink { 0%,100% { opacity:.4; } 50% { opacity:1; } }
+
+#alek-slideshow { position:fixed; inset:0; background:#000; display:none; }
+#alek-slideshow.active { display:block; }
+
+.alek-slide {
+  position:absolute; inset:0;
+  display:flex; align-items:center; justify-content:center;
+  opacity:0; transition:opacity ${TRANSITION_DURATION_MS}ms ease;
+}
+.alek-slide.visible { opacity:1; }
+.alek-slide img {
+  max-width:100%; max-height:100%; width:100%; height:100%;
+  object-fit:${IMAGE_FIT};
+}
+
+
+
+#alek-slide-settings {
+  position:fixed; inset:0; z-index:1900;
+  display:none; align-items:flex-start; justify-content:flex-start;
+  background:rgba(0,0,0,.18); backdrop-filter:blur(1.5px);
+}
+#alek-slide-settings.open { display:flex; }
+#alek-slide-settings-card {
+  margin:72px 0 0 18px;
+  width:min(330px, calc(100vw - 36px));
+  padding:16px 16px 14px;
+  border:1px solid rgba(170,205,255,.24);
+  border-radius:14px;
+  background:linear-gradient(180deg, rgba(8,12,23,.96), rgba(2,4,10,.96));
+  box-shadow:0 14px 45px rgba(0,0,0,.58), 0 0 28px rgba(100,150,255,.10);
+  color:#edf3ff;
+}
+#alek-slide-settings-title {
+  font:600 15px/1.2 'Segoe UI',Arial,sans-serif;
+  letter-spacing:.4px; margin-bottom:6px;
+}
+#alek-slide-settings-help {
+  color:rgba(210,224,248,.62); font-size:12px; line-height:1.45; margin-bottom:12px;
+}
+#alek-slide-settings-row { display:flex; gap:8px; align-items:center; }
+#alek-slide-seconds {
+  flex:1; min-width:0; height:38px; padding:0 11px;
+  border:1px solid rgba(150,190,255,.28); border-radius:9px;
+  outline:none; background:rgba(0,0,0,.38); color:white;
+  font:600 15px/1 'Segoe UI',Arial,sans-serif;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.02);
+}
+#alek-slide-seconds:focus {
+  border-color:rgba(155,205,255,.72);
+  box-shadow:0 0 0 3px rgba(80,140,230,.12);
+}
+.alek-settings-btn {
+  height:38px; padding:0 12px; border-radius:9px;
+  border:1px solid rgba(150,190,255,.24); cursor:pointer;
+  background:rgba(75,120,195,.16); color:#eaf2ff; font-weight:600;
+}
+.alek-settings-btn:hover { background:rgba(95,145,225,.24); }
+#alek-slide-settings-state {
+  min-height:18px; margin-top:9px; color:rgba(185,210,250,.70); font-size:11px;
+}
+
+#alek-status-icon {
+  position:fixed; top:50%; left:50%; z-index:250;
+  transform:translate(-50%,-50%) scale(0);
+  color:rgba(255,255,255,.88); font-size:80px;
+  pointer-events:none; opacity:0;
+  transition:opacity .3s ease, transform .3s ease;
+  text-shadow:0 0 40px rgba(0,0,0,.8);
+}
+#alek-status-icon.show {
+  opacity:1; transform:translate(-50%,-50%) scale(1);
+}
+
+
+#alek-error {
+  position:fixed; inset:0; z-index:300;
+  display:flex; align-items:center; justify-content:center;
+  flex-direction:column; gap:16px;
+  background:radial-gradient(ellipse at center, #0a0e1a 0%, #000 100%);
+  color:#aab;
+}
+#alek-error h2 { color:#6a9eff; font-size:22px; }
+#alek-error p { font-size:15px; max-width:540px; text-align:center; line-height:1.6; color:#889; }
+
+@keyframes alek-fadeIn { from{opacity:0} to{opacity:1} }
+@keyframes alek-slideFromRight { from{transform:translateX(100%);opacity:0} to{transform:translateX(0);opacity:1} }
+@keyframes alek-slideFromLeft { from{transform:translateX(-100%);opacity:0} to{transform:translateX(0);opacity:1} }
+@keyframes alek-slideFromTop { from{transform:translateY(-100%);opacity:0} to{transform:translateY(0);opacity:1} }
+@keyframes alek-slideFromBottom { from{transform:translateY(100%);opacity:0} to{transform:translateY(0);opacity:1} }
+@keyframes alek-zoomIn { from{transform:scale(.3);opacity:0} to{transform:scale(1);opacity:1} }
+@keyframes alek-zoomOut { from{transform:scale(1.8);opacity:0} to{transform:scale(1);opacity:1} }
+@keyframes alek-rotateIn { from{transform:rotate(-180deg) scale(.5);opacity:0} to{transform:rotate(0) scale(1);opacity:1} }
+@keyframes alek-flipX { from{transform:perspective(800px) rotateY(90deg);opacity:0} to{transform:perspective(800px) rotateY(0);opacity:1} }
+@keyframes alek-flipY { from{transform:perspective(800px) rotateX(90deg);opacity:0} to{transform:perspective(800px) rotateX(0);opacity:1} }
+@keyframes alek-spiralIn { from{transform:rotate(360deg) scale(0);opacity:0} to{transform:rotate(0) scale(1);opacity:1} }
+@keyframes alek-bounceIn { 0%{transform:scale(.3);opacity:0} 50%{transform:scale(1.08)} 70%{transform:scale(.95)} 100%{transform:scale(1);opacity:1} }
+@keyframes alek-blurIn { from{filter:blur(30px);opacity:0} to{filter:blur(0);opacity:1} }
+@keyframes alek-swingIn { 0%{transform:perspective(600px) rotateX(-60deg);opacity:0} 60%{transform:perspective(600px) rotateX(12deg)} 80%{transform:perspective(600px) rotateX(-5deg)} 100%{transform:perspective(600px) rotateX(0);opacity:1} }
+@keyframes alek-curtainLeft { from{clip-path:inset(0 100% 0 0);opacity:.5} to{clip-path:inset(0 0 0 0);opacity:1} }
+@keyframes alek-curtainRight { from{clip-path:inset(0 0 0 100%);opacity:.5} to{clip-path:inset(0 0 0 0);opacity:1} }
+@keyframes alek-splitHorizontal { from{clip-path:inset(50% 0);opacity:0} to{clip-path:inset(0 0);opacity:1} }
+@keyframes alek-splitVertical { from{clip-path:inset(0 50%);opacity:0} to{clip-path:inset(0 0);opacity:1} }
+@keyframes alek-rotateScale { from{transform:rotate(90deg) scale(.5);opacity:0} to{transform:rotate(0) scale(1);opacity:1} }
+@keyframes alek-elasticIn { 0%{transform:scale(.4);opacity:0} 40%{transform:scale(1.12)} 60%{transform:scale(.92)} 80%{transform:scale(1.04)} 100%{transform:scale(1);opacity:1} }
+@keyframes alek-glideUp { from{transform:translateY(60px);opacity:0;filter:blur(6px)} to{transform:translateY(0);opacity:1;filter:blur(0)} }
+@keyframes alek-wipeRight { from{clip-path:polygon(0 0,0 0,0 100%,0 100%);opacity:.5} to{clip-path:polygon(0 0,100% 0,100% 100%,0 100%);opacity:1} }
+@keyframes alek-pushLeft { from{transform:translateX(100%) scale(.95);opacity:0} to{transform:translateX(0) scale(1);opacity:1} }
+@keyframes alek-crossZoom { from{transform:scale(1.5) rotate(5deg);opacity:0;filter:blur(10px)} to{transform:scale(1) rotate(0);opacity:1;filter:blur(0)} }
+`;
+document.head.appendChild(styleEl);
+
+// ======================== ANIMATION SYSTEM ========================
+
+const ALL_ANIMATIONS = [
+  'alek-fadeIn', 'alek-slideFromRight', 'alek-slideFromLeft',
+  'alek-slideFromTop', 'alek-slideFromBottom', 'alek-zoomIn',
+  'alek-zoomOut', 'alek-rotateIn', 'alek-flipX', 'alek-flipY',
+  'alek-spiralIn', 'alek-bounceIn', 'alek-blurIn', 'alek-swingIn',
+  'alek-curtainLeft', 'alek-curtainRight', 'alek-splitHorizontal',
+  'alek-splitVertical', 'alek-rotateScale', 'alek-elasticIn',
+  'alek-glideUp', 'alek-wipeRight', 'alek-pushLeft', 'alek-crossZoom'
+];
+
+let animationPool = [];
+let animationHistory = [];
+
+function shuffleArray(values) {
+  const a = [...values];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function refillPool() {
+  const recent = new Set(animationHistory.slice(-ANIMATION_RECENT_GUARD));
+  const freshFirst = shuffleArray(ALL_ANIMATIONS.filter(name => !recent.has(name)));
+  const recentLater = shuffleArray(ALL_ANIMATIONS.filter(name => recent.has(name)));
+
+  // Early picks are deliberately kept away from effects seen at the end of the previous cycle.
+  // The remaining 24 animations are then consumed exactly once each.
+  animationPool = [...freshFirst, ...recentLater];
+}
+
+function pickAnimation() {
+  if (animationPool.length === 0) refillPool();
+  const chosen = animationPool.shift();
+  animationHistory.push(chosen);
+  if (animationHistory.length > ALL_ANIMATIONS.length * 3) {
+    animationHistory = animationHistory.slice(-ALL_ANIMATIONS.length * 2);
+  }
+  return chosen;
+}
+
+refillPool();
+
+// ======================== ASSETS AND STATE ========================
+
+let assets = window.__alekAssets || {};
+let slides = [];
+let audioTracks = [];
+
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.mp4']);
+const naturalCollator = new Intl.Collator(undefined, { numeric:true, sensitivity:'base' });
+
+// Final fallback for media bundled directly with this package.
+// Normally Core injection or __alekList is used; this list is only a last-resort fallback.
+const PACKAGED_FALLBACK_SLIDES = []; // The v1.0.0 GitHub package does not bundle slide media.
+const PACKAGED_FALLBACK_AUDIO = []; // Users provide their own files in the Music folder.
+const PACKAGED_EMBLEM_FILE = 'Alekrythae-Emblem.png';
+const NON_SLIDE_FILE_NAMES = new Set([PACKAGED_EMBLEM_FILE.toLowerCase()]);
+
+function fileExtension(name) {
+  const value = String(name || '');
+  const dot = value.lastIndexOf('.');
+  return dot >= 0 ? value.slice(dot).toLowerCase() : '';
+}
+
+
+function assetBaseName(value) {
+  const clean = String(value || '').split(/[?#]/, 1)[0];
+  const rawName = (clean.split('/').pop() || clean.split('\\').pop() || '');
+  try { return decodeURIComponent(rawName).toLowerCase(); }
+  catch (_) { return rawName.toLowerCase(); }
+}
+
+function isReservedSlideAsset(value) {
+  return NON_SLIDE_FILE_NAMES.has(assetBaseName(value));
+}
+
+function virtualAssetUrl(folder, fileName) {
+  const segments = [];
+  if (folder) segments.push(...String(folder).split(/[\\/]+/).filter(Boolean));
+  segments.push(String(fileName));
+  return 'https://alek-assets.local/' + segments.map(encodeURIComponent).join('/');
+}
+
+function normalizeInjectedAudio(sourceAssets) {
+  if (Array.isArray(sourceAssets.audioTracks) && sourceAssets.audioTracks.length > 0) {
+    return sourceAssets.audioTracks
+      .map((track, index) => {
+        if (typeof track === 'string' && track) {
+          return { url:track, name:`Track ${index + 1}` };
+        }
+        if (track && typeof track.url === 'string' && track.url) {
+          return { url:track.url, name:String(track.name || `Track ${index + 1}`) };
+        }
+        return null;
+      })
+      .filter(Boolean);
+  }
+
+  if (typeof sourceAssets.audio === 'string' && sourceAssets.audio) {
+    return [{ url:sourceAssets.audio, name:String(sourceAssets.audioName || 'Track 1') }];
+  }
+
+  return [];
+}
+
+async function listFolder(folder) {
+  if (typeof window.__alekList !== 'function') return null;
+  try {
+    const result = await window.__alekList(folder || '');
+    if (!result || result.ok !== true || !Array.isArray(result.items)) return null;
+    return result.items;
+  } catch (error) {
+    console.warn('Slideshow folder scan error:', folder || '<root>', error);
+    return null;
+  }
+}
+
+async function discoverRuntimeAssets() {
+  // 1) Prefer the asset list injected by newer Core versions.
+  assets = window.__alekAssets || {};
+  slides = Array.isArray(assets.slides) ? assets.slides.filter(url => Boolean(url) && !isReservedSlideAsset(url)) : [];
+  audioTracks = normalizeInjectedAudio(assets);
+
+  // 2) If injection is unavailable, Slideshow scans its own folders.
+  if (slides.length === 0) {
+    const pictureItems = await listFolder('Picture');
+    if (pictureItems) {
+      slides = pictureItems
+        .filter(item => item && item.type === 'file' && IMAGE_EXTENSIONS.has(fileExtension(item.name)) && !isReservedSlideAsset(item.name))
+        .sort((a, b) => naturalCollator.compare(String(a.name), String(b.name)))
+        .map(item => virtualAssetUrl('Picture', item.name));
+    }
+  }
+
+  // Legacy Core fallback: if Picture is unavailable, accept images from the package root.
+  if (slides.length === 0) {
+    const rootItems = await listFolder('');
+    if (rootItems) {
+      slides = rootItems
+        .filter(item => item && item.type === 'file' && IMAGE_EXTENSIONS.has(fileExtension(item.name)) && !isReservedSlideAsset(item.name))
+        .sort((a, b) => naturalCollator.compare(String(a.name), String(b.name)))
+        .map(item => virtualAssetUrl('', item.name));
+    }
+  }
+
+  if (audioTracks.length === 0) {
+    const musicItems = await listFolder('Music');
+    if (musicItems) {
+      audioTracks = musicItems
+        .filter(item => item && item.type === 'file' && AUDIO_EXTENSIONS.has(fileExtension(item.name)))
+        .sort((a, b) => naturalCollator.compare(String(a.name), String(b.name)))
+        .map(item => ({ url:virtualAssetUrl('Music', item.name), name:String(item.name) }));
+    }
+  }
+
+  // Legacy package compatibility: if Music is unavailable, scan the root and then Picture.
+  if (audioTracks.length === 0) {
+    const rootItems = await listFolder('');
+    if (rootItems) {
+      audioTracks = rootItems
+        .filter(item => item && item.type === 'file' && AUDIO_EXTENSIONS.has(fileExtension(item.name)))
+        .sort((a, b) => naturalCollator.compare(String(a.name), String(b.name)))
+        .map(item => ({ url:virtualAssetUrl('', item.name), name:String(item.name) }));
+    }
+  }
+
+  if (audioTracks.length === 0) {
+    const pictureItems = await listFolder('Picture');
+    if (pictureItems) {
+      audioTracks = pictureItems
+        .filter(item => item && item.type === 'file' && AUDIO_EXTENSIONS.has(fileExtension(item.name)))
+        .sort((a, b) => naturalCollator.compare(String(a.name), String(b.name)))
+        .map(item => ({ url:virtualAssetUrl('Picture', item.name), name:String(item.name) }));
+    }
+  }
+
+  // 3) Package-level media fallback. Empty by default because the GitHub v1.0.0 package ships without media.
+  if (slides.length === 0) {
+    slides = PACKAGED_FALLBACK_SLIDES.map(name => virtualAssetUrl('Picture', name));
+  }
+  if (audioTracks.length === 0) {
+    audioTracks = PACKAGED_FALLBACK_AUDIO.map(name => ({ url:virtualAssetUrl('Music', name), name }));
+  }
+
+  window.__slideshowDiagnostics = {
+    injectedAssetsPresent: Boolean(window.__alekAssets),
+    bridgeListPresent: typeof window.__alekList === 'function',
+    slideCount: slides.length,
+    audioCount: audioTracks.length
+  };
+}
+
+let currentIndex = 0;
+let slideIntervalSeconds = DEFAULT_SLIDE_SECONDS;
+let autoSlideTimer = null;
+let slideSettingInputTimer = null;
+let activeLayer = 'A';
+let isPaused = false;
+let currentTrackIndex = 0;
+let audioEl = null;
+let trackSwitchSerial = 0;
+let fadeFrame = null;
+let trackSwitchInProgress = false;
+let naturalTransitionArmed = false;
+let iconTimer = null;
+let emblemGlowFrame = null;
+
+// ======================== DOM ========================
+
+const emblemGlowAura = document.createElement('div');
+emblemGlowAura.id = 'alek-emblem-glow';
+document.body.appendChild(emblemGlowAura);
+
+const emblem = document.createElement('img');
+emblem.id = 'alek-emblem';
+emblem.src = virtualAssetUrl('', PACKAGED_EMBLEM_FILE);
+emblem.alt = 'Alekrythae';
+emblem.draggable = false;
+emblem.decoding = 'async';
+emblem.loading = 'eager';
+document.body.appendChild(emblem);
+emblem.addEventListener('error', () => {
+  emblem.style.display = 'none';
+  emblemGlowAura.style.display = 'none';
+}, { once:true });
+
+function syncEmblemGlowAuraLayout() {
+  if (!emblem || !emblemGlowAura) return;
+  const rect = emblem.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+
+  const auraWidth = rect.width * 1.34;
+  const auraHeight = rect.height * 2.45;
+  const auraLeft = rect.left + (rect.width * 0.50) - (auraWidth * 0.50);
+  const auraTop = rect.top + (rect.height * 0.52) - (auraHeight * 0.50);
+
+  emblemGlowAura.style.left = `${auraLeft.toFixed(2)}px`;
+  emblemGlowAura.style.top = `${auraTop.toFixed(2)}px`;
+  emblemGlowAura.style.width = `${auraWidth.toFixed(2)}px`;
+  emblemGlowAura.style.height = `${auraHeight.toFixed(2)}px`;
+}
+
+if (emblem.complete) {
+  syncEmblemGlowAuraLayout();
+} else {
+  emblem.addEventListener('load', syncEmblemGlowAuraLayout, { once:true });
+}
+window.addEventListener('resize', syncEmblemGlowAuraLayout);
+
+// Equal-duration linear brightness ramp:
+// %100 -> %150 -> %100 -> %50 -> %100
+// Every transition uses the same t duration. The white background aura expands and contracts on a separate layer.
+function startEmblemSegmentGlow() {
+  if (!emblem) return;
+  if (emblemGlowFrame !== null) cancelAnimationFrame(emblemGlowFrame);
+
+  const segmentMs = EMBLEM_GLOW_SEGMENT_SECONDS * 1000;
+  const keyBrightness = [1.00, 1.50, 1.00, 0.50, 1.00];
+  const totalSegments = keyBrightness.length - 1;
+  const totalMs = totalSegments * segmentMs;
+  const startedAt = performance.now();
+  const lerp = (a, b, n) => a + (b - a) * n;
+
+  const tick = (now) => {
+    const elapsed = (now - startedAt) % totalMs;
+    const segmentIndex = Math.floor(elapsed / segmentMs);
+    const localT = (elapsed - (segmentIndex * segmentMs)) / segmentMs;
+
+    const fromB = keyBrightness[segmentIndex];
+    const toB = keyBrightness[segmentIndex + 1];
+    const brightness = lerp(fromB, toB, localT);
+    const glow = Math.max(0, Math.min(1, (brightness - 0.50) / 1.00)); // %50..%150 => 0..1
+
+    // White glow emitted by the lettering itself. It remains visible even at low brightness.
+    const r1 = lerp(3, 10, glow);
+    const r2 = lerp(8, 24, glow);
+    const r3 = lerp(18, 54, glow);
+    const r4 = lerp(34, 96, glow);
+    const a1 = lerp(.14, .62, glow);
+    const a2 = lerp(.10, .46, glow);
+    const a3 = lerp(.07, .30, glow);
+    const a4 = lerp(.04, .18, glow);
+
+    emblem.style.filter =
+      `brightness(${brightness.toFixed(4)}) ` +
+      `drop-shadow(0 0 ${r1.toFixed(2)}px rgba(255,255,255,${a1.toFixed(4)})) ` +
+      `drop-shadow(0 0 ${r2.toFixed(2)}px rgba(255,255,255,${a2.toFixed(4)})) ` +
+      `drop-shadow(0 0 ${r3.toFixed(2)}px rgba(250,252,255,${a3.toFixed(4)})) ` +
+      `drop-shadow(0 0 ${r4.toFixed(2)}px rgba(238,246,255,${a4.toFixed(4)}))`;
+
+    // A broad aura similar to the Blue Moon's halo, but pure white.
+    // This layer is independent of the PNG edges, so it remains visible during the 50% -> 100% rise.
+    syncEmblemGlowAuraLayout();
+    const auraOpacity = lerp(.07, .72, glow);
+    const auraScale = lerp(.90, 1.22, glow);
+    const auraBlur = lerp(10, 18, glow);
+    emblemGlowAura.style.opacity = auraOpacity.toFixed(4);
+    emblemGlowAura.style.transform = `scale(${auraScale.toFixed(4)})`;
+    emblemGlowAura.style.filter = `blur(${auraBlur.toFixed(2)}px) brightness(${lerp(.90, 1.35, glow).toFixed(4)})`;
+
+    emblemGlowFrame = requestAnimationFrame(tick);
+  };
+
+  emblemGlowFrame = requestAnimationFrame(tick);
+}
+
+startEmblemSegmentGlow();
+
+const settingsOverlay = document.createElement('div');
+settingsOverlay.id = 'alek-slide-settings';
+settingsOverlay.innerHTML = `
+  <div id="alek-slide-settings-card" role="dialog" aria-modal="true" aria-label="Slide interval">
+    <div id="alek-slide-settings-title">Slide interval</div>
+    <div id="alek-slide-settings-help">0 = manual. Enter a value greater than 0 to advance slides automatically at that interval in seconds.</div>
+    <div id="alek-slide-settings-row">
+      <input id="alek-slide-seconds" type="number" min="0" step="0.1" inputmode="decimal" value="0" aria-label="Seconds">
+      <button id="alek-slide-apply" class="alek-settings-btn" type="button">Apply</button>
+    </div>
+    <div id="alek-slide-settings-state">Current mode: manual</div>
+  </div>`;
+document.body.appendChild(settingsOverlay);
+
+const secondsInput = settingsOverlay.querySelector('#alek-slide-seconds');
+const applySecondsButton = settingsOverlay.querySelector('#alek-slide-apply');
+const settingsState = settingsOverlay.querySelector('#alek-slide-settings-state');
+
+const intro = document.createElement('div');
+intro.id = 'alek-intro';
+
+// The moon is loaded from the Core Resources virtual host if no injected URL is available.
+const moonImg = document.createElement('img');
+moonImg.id = 'alek-moon';
+moonImg.src = assets.moon || 'https://alek-engine.local/BlueMoon.png';
+moonImg.alt = 'Click to start';
+moonImg.draggable = false;
+intro.appendChild(moonImg);
+
+const hint = document.createElement('div');
+hint.id = 'alek-intro-hint';
+hint.textContent = 'Click the moon to start';
+intro.appendChild(hint);
+document.body.appendChild(intro);
+
+const slideshow = document.createElement('div');
+slideshow.id = 'alek-slideshow';
+document.body.appendChild(slideshow);
+
+const layerA = document.createElement('div');
+layerA.className = 'alek-slide';
+const imgA = document.createElement('img');
+imgA.draggable = false;
+layerA.appendChild(imgA);
+
+const layerB = document.createElement('div');
+layerB.className = 'alek-slide';
+const imgB = document.createElement('img');
+imgB.draggable = false;
+layerB.appendChild(imgB);
+
+slideshow.appendChild(layerA);
+slideshow.appendChild(layerB);
+
+
+const statusIcon = document.createElement('div');
+statusIcon.id = 'alek-status-icon';
+document.body.appendChild(statusIcon);
+
+
+// ======================== HELPERS ========================
+
+function normalizedIndex(index, length) {
+  return ((index % length) + length) % length;
+}
+
+function showError(message) {
+  const error = document.createElement('div');
+  error.id = 'alek-error';
+  error.innerHTML = `<h2>Presentation Error</h2><p>${message}</p>`;
+  document.body.appendChild(error);
+}
+
+function showStatusIcon(symbol) {
+  statusIcon.textContent = symbol;
+  statusIcon.classList.add('show');
+  clearTimeout(iconTimer);
+  iconTimer = setTimeout(() => statusIcon.classList.remove('show'), 750);
+}
+
+function updateCounter() { }
+
+function clearAutoSlideTimer() {
+  if (autoSlideTimer !== null) {
+    clearTimeout(autoSlideTimer);
+    autoSlideTimer = null;
+  }
+}
+
+function armAutoSlideTimer() {
+  clearAutoSlideTimer();
+  if (!(slideIntervalSeconds > 0)) return;
+  if (!slideshow.classList.contains('active')) return;
+  if (settingsOverlay.classList.contains('open')) return;
+
+  autoSlideTimer = setTimeout(() => {
+    autoSlideTimer = null;
+    showSlide(currentIndex + 1, true);
+  }, slideIntervalSeconds * 1000);
+}
+
+function setSlideIntervalSeconds(value) {
+  const parsed = Number(value);
+  slideIntervalSeconds = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+
+  if (secondsInput) secondsInput.value = slideIntervalSeconds > 0 ? String(slideIntervalSeconds) : '0';
+  if (settingsState) {
+    settingsState.textContent = slideIntervalSeconds > 0
+      ? `Current mode: automatic every ${slideIntervalSeconds} seconds`
+      : 'Current mode: manual';
+  }
+
+  armAutoSlideTimer();
+}
+
+function openSlideSettings() {
+  if (!settingsOverlay) return;
+  clearAutoSlideTimer();
+  settingsOverlay.classList.add('open');
+  if (secondsInput) {
+    secondsInput.value = slideIntervalSeconds > 0 ? String(slideIntervalSeconds) : '0';
+    requestAnimationFrame(() => {
+      secondsInput.focus();
+      secondsInput.select();
+    });
+  }
+}
+
+function closeSlideSettings() {
+  settingsOverlay.classList.remove('open');
+  armAutoSlideTimer();
+}
+
+function applySlideSettings() {
+  setSlideIntervalSeconds(secondsInput ? secondsInput.value : 0);
+  closeSlideSettings();
+}
+
+emblem.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  openSlideSettings();
+});
+
+applySecondsButton.addEventListener('click', applySlideSettings);
+secondsInput.addEventListener('input', () => {
+  clearTimeout(slideSettingInputTimer);
+  slideSettingInputTimer = setTimeout(() => {
+    setSlideIntervalSeconds(secondsInput.value);
+  }, 300);
+});
+secondsInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    applySlideSettings();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSlideSettings();
+  }
+});
+settingsOverlay.addEventListener('mousedown', (event) => {
+  if (event.target === settingsOverlay) closeSlideSettings();
+});
+
+// ======================== SLIDE ENGINE ========================
+
+function showSlide(index, animate) {
+  if (slides.length === 0) return;
+
+  currentIndex = normalizedIndex(index, slides.length);
+  const url = slides[currentIndex];
+
+  let incomingLayer;
+  let incomingImg;
+  let outgoingLayer;
+
+  if (activeLayer === 'A') {
+    incomingLayer = layerB;
+    incomingImg = imgB;
+    outgoingLayer = layerA;
+    activeLayer = 'B';
+  } else {
+    incomingLayer = layerA;
+    incomingImg = imgA;
+    outgoingLayer = layerB;
+    activeLayer = 'A';
+  }
+
+  incomingImg.src = url;
+  incomingImg.onerror = () => { incomingImg.style.display = 'none'; };
+  incomingImg.onload = () => { incomingImg.style.display = ''; };
+
+  if (animate) {
+    const duration = `${TRANSITION_DURATION_MS}ms`;
+    incomingLayer.style.animation = `${pickAnimation()} ${duration} ease both`;
+    incomingLayer.style.opacity = '0';
+
+    requestAnimationFrame(() => {
+      incomingLayer.classList.add('visible');
+      incomingLayer.style.opacity = '';
+    });
+
+    outgoingLayer.style.transition = `opacity ${duration} ease`;
+    outgoingLayer.classList.remove('visible');
+
+    setTimeout(() => {
+      incomingLayer.style.animation = '';
+      outgoingLayer.style.transition = '';
+      outgoingLayer.style.opacity = '';
+    }, TRANSITION_DURATION_MS + 60);
+  } else {
+    incomingLayer.classList.add('visible');
+    outgoingLayer.classList.remove('visible');
+  }
+
+  updateCounter();
+  armAutoSlideTimer();
+}
+
+// ======================== MUSIC ENGINE ========================
+
+function smoothStep01(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function ensureAudioElement() {
+  if (audioEl) return audioEl;
+
+  audioEl = new Audio();
+  audioEl.preload = 'auto';
+  audioEl.volume = 0;
+
+  // Start fading out shortly before the track reaches its end.
+  // This prevents abrupt cuts during automatic track changes.
+  audioEl.addEventListener('timeupdate', () => {
+    if (isPaused || trackSwitchInProgress || naturalTransitionArmed) return;
+    if (audioTracks.length <= 1) return;
+    if (!Number.isFinite(audioEl.duration) || audioEl.duration <= 0) return;
+
+    const remainingMs = (audioEl.duration - audioEl.currentTime) * 1000;
+    if (remainingMs > 0 && remainingMs <= MUSIC_END_FADE_TRIGGER_MS) {
+      naturalTransitionArmed = true;
+      switchTrack(currentTrackIndex + 1, true, true);
+    }
+  });
+
+  // Safety fallback for formats with unknown metadata or duration.
+  audioEl.addEventListener('ended', () => {
+    if (audioTracks.length === 0 || isPaused || trackSwitchInProgress) return;
+
+    if (audioTracks.length === 1) {
+      switchTrack(currentTrackIndex, false, true);
+      return;
+    }
+
+    switchTrack(currentTrackIndex + 1, false, true);
+  });
+
+  audioEl.addEventListener('error', () => {
+    console.warn('Audio playback error:', audioTracks[currentTrackIndex]?.name || 'Unknown track');
+  });
+
+  return audioEl;
+}
+
+function cancelFade() {
+  if (fadeFrame !== null) {
+    cancelAnimationFrame(fadeFrame);
+    fadeFrame = null;
+  }
+}
+
+function fadeVolume(player, fromVolume, toVolume, durationMs, serial, onDone) {
+  cancelFade();
+
+  const from = Math.max(0, Math.min(1, Number(fromVolume) || 0));
+  const to = Math.max(0, Math.min(1, Number(toVolume) || 0));
+  const duration = Math.max(1, Number(durationMs) || 1);
+  const startedAt = performance.now();
+
+  player.volume = from;
+
+  const step = (now) => {
+    if (serial !== trackSwitchSerial) return;
+
+    const linear = Math.min(1, (now - startedAt) / duration);
+    const eased = smoothStep01(linear);
+    player.volume = from + ((to - from) * eased);
+
+    if (linear < 1) {
+      fadeFrame = requestAnimationFrame(step);
+      return;
+    }
+
+    fadeFrame = null;
+    player.volume = to;
+    if (typeof onDone === 'function') onDone();
+  };
+
+  fadeFrame = requestAnimationFrame(step);
+}
+
+function commitTrack(index, serial, fadeIn = true) {
+  if (serial !== trackSwitchSerial || audioTracks.length === 0) return;
+
+  const player = ensureAudioElement();
+  currentTrackIndex = normalizedIndex(index, audioTracks.length);
+  const track = audioTracks[currentTrackIndex];
+  naturalTransitionArmed = false;
+
+  try { player.pause(); } catch (_) {}
+  player.src = track.url;
+  player.load();
+
+  if (isPaused) {
+    player.volume = MUSIC_VOLUME;
+    trackSwitchInProgress = false;
+    return;
+  }
+
+  player.volume = fadeIn ? 0 : MUSIC_VOLUME;
+
+  const playPromise = player.play();
+  if (playPromise && typeof playPromise.then === 'function') {
+    playPromise.then(() => {
+      if (serial !== trackSwitchSerial) return;
+
+      if (!fadeIn) {
+        player.volume = MUSIC_VOLUME;
+        trackSwitchInProgress = false;
+        return;
+      }
+
+      fadeVolume(player, 0, MUSIC_VOLUME, MUSIC_FADE_IN_MS, serial, () => {
+        if (serial === trackSwitchSerial) trackSwitchInProgress = false;
+      });
+    }).catch(() => {
+      trackSwitchInProgress = false;
+      console.warn('Could not start audio track:', track.name);
+    });
+  } else {
+    trackSwitchInProgress = false;
+  }
+}
+
+function switchTrack(index, useFadeOut = true, useFadeIn = true) {
+  if (audioTracks.length === 0) {
+    showStatusIcon('×');
+    return;
+  }
+
+  const targetIndex = normalizedIndex(index, audioTracks.length);
+  const player = ensureAudioElement();
+  const serial = ++trackSwitchSerial;
+  cancelFade();
+  trackSwitchInProgress = true;
+
+  const hasPlayingSource = Boolean(player.src) && !player.ended && !player.paused;
+  const canFadeOut = useFadeOut && hasPlayingSource && player.volume > 0.001;
+
+  if (!canFadeOut) {
+    commitTrack(targetIndex, serial, useFadeIn);
+    return;
+  }
+
+  const startVolume = Math.max(0, Math.min(1, player.volume));
+  fadeVolume(player, startVolume, 0, MUSIC_FADE_OUT_MS, serial, () => {
+    if (serial !== trackSwitchSerial) return;
+    commitTrack(targetIndex, serial, useFadeIn);
+  });
+}
+
+function previousTrack() {
+  switchTrack(currentTrackIndex - 1, true, true);
+}
+
+function nextTrack() {
+  switchTrack(currentTrackIndex + 1, true, true);
+}
+
+function togglePause() {
+  isPaused = !isPaused;
+
+  if (isPaused) {
+    showStatusIcon('II');
+    ++trackSwitchSerial;
+    cancelFade();
+    trackSwitchInProgress = false;
+    naturalTransitionArmed = false;
+    if (audioEl) {
+      try { audioEl.pause(); } catch (_) {}
+    }
+    return;
+  }
+
+  showStatusIcon('▶');
+
+  if (audioTracks.length === 0) return;
+
+  if (!audioEl || !audioEl.src) {
+    switchTrack(currentTrackIndex, false, true);
+    return;
+  }
+
+  const player = ensureAudioElement();
+  const serial = ++trackSwitchSerial;
+  cancelFade();
+  trackSwitchInProgress = true;
+  naturalTransitionArmed = false;
+  player.volume = 0;
+
+  const playPromise = player.play();
+  if (playPromise && typeof playPromise.then === 'function') {
+    playPromise.then(() => {
+      fadeVolume(player, 0, MUSIC_VOLUME, MUSIC_FADE_IN_MS, serial, () => {
+        if (serial === trackSwitchSerial) trackSwitchInProgress = false;
+      });
+    }).catch(() => {
+      trackSwitchInProgress = false;
+    });
+  } else {
+    trackSwitchInProgress = false;
+  }
+}
+
+// ======================== STARTUP ========================
+
+function startPresentation() {
+  intro.classList.add('hidden');
+  setTimeout(() => { intro.style.display = 'none'; }, 900);
+
+  slideshow.classList.add('active');
+  showSlide(0, false);
+
+  if (audioTracks.length > 0) {
+    switchTrack(0, false, true);
+  }
+}
+
+const moonEl = document.getElementById('alek-moon');
+
+async function bootstrapSlideshow() {
+  hint.textContent = 'Scanning files...';
+  await discoverRuntimeAssets();
+
+  // Update the moon URL if asset injection became available during discovery.
+  if (assets.moon && moonEl) moonEl.src = assets.moon;
+
+  if (slides.length === 0) {
+    intro.style.display = 'none';
+    const d = window.__slideshowDiagnostics || {};
+    showError(
+      'The Picture folder was scanned, but no supported images were found. ' +
+      `Core asset injection: ${d.injectedAssetsPresent ? 'available' : 'unavailable'}, ` +
+      `file bridge: ${d.bridgeListPresent ? 'available' : 'unavailable'}.`
+    );
+    return;
+  }
+
+  hint.textContent = 'Click the moon to start';
+
+  if (moonEl) {
+    moonEl.addEventListener('click', (event) => {
+      const rect = moonEl.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const radius = Math.min(rect.width, rect.height) / 2;
+      const distance = Math.hypot(event.clientX - centerX, event.clientY - centerY);
+
+      if (distance <= radius && slides.length > 0) {
+        startPresentation();
+      }
+    });
+
+    // If a Core build does not provide the moon asset, keep the intro area itself clickable.
+    moonEl.addEventListener('error', () => {
+      moonEl.style.opacity = '0';
+      intro.style.cursor = 'pointer';
+      hint.textContent = 'Click to start';
+      intro.addEventListener('click', startPresentation, { once:true });
+    }, { once:true });
+  }
+}
+
+bootstrapSlideshow().catch((error) => {
+  console.error('Slideshow startup error:', error);
+  intro.style.display = 'none';
+  showError('An unexpected error occurred while starting Slideshow: ' + String(error && error.message ? error.message : error));
+});
+
+// ======================== EXIT ========================
+
+function requestAppExit() {
+  try {
+    if (typeof window.__alekAPI === 'function') {
+      const result = window.__alekAPI('app.exit', {});
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+      return;
+    }
+  } catch (_) {}
+
+  try {
+    if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+      window.chrome.webview.postMessage(JSON.stringify({ op:'app.exit' }));
+      return;
+    }
+  } catch (_) {}
+
+  try { window.close(); } catch (_) {}
+}
+
+
+// Core v0.1.2 R3 intercepts F2 at the WPF PreviewKeyDown level and
+// calls window.__alekNavigatePrimarySurface('map'). As a result, F2 may be consumed
+// before it reaches the DOM. Slideshow redirects this Core navigation hook to exit
+// so F2 closes the application on every screen without modifying Core.
+window.__alekNavigatePrimarySurface = function(surface) {
+  if (String(surface || '').toLowerCase() === 'map') {
+    requestAppExit();
+    return true;
+  }
+  return false;
+};
+
+// Bind the older/alternative Core fallback to the same exit behavior.
+window.__alekOpenPrimaryRadial = function() {
+  requestAppExit();
+  return true;
+};
+
+// ======================== KEYBOARD CONTROLS ========================
+
+document.addEventListener('keydown', (event) => {
+  if (event.code === 'F2') {
+    event.preventDefault();
+    event.stopPropagation();
+    requestAppExit();
+    return;
+  }
+
+  if (settingsOverlay.classList.contains('open')) return;
+  if (!slideshow.classList.contains('active')) return;
+  if (event.repeat && (event.code === 'ArrowUp' || event.code === 'ArrowDown')) return;
+
+  switch (event.code) {
+    case 'Space':
+      event.preventDefault();
+      togglePause();
+      break;
+
+    case 'ArrowRight':
+      event.preventDefault();
+      showSlide(currentIndex + 1, true);
+      break;
+
+    case 'ArrowLeft':
+      event.preventDefault();
+      showSlide(currentIndex - 1, true);
+      break;
+
+    case 'ArrowUp':
+      event.preventDefault();
+      previousTrack();
+      break;
+
+    case 'ArrowDown':
+      event.preventDefault();
+      nextTrack();
+      break;
+  }
+});
+
+// Release media resources when the window closes.
+window.addEventListener('beforeunload', () => {
+  if (emblemGlowFrame !== null) { cancelAnimationFrame(emblemGlowFrame); emblemGlowFrame = null; }
+  clearAutoSlideTimer();
+  clearTimeout(slideSettingInputTimer);
+  trackSwitchSerial += 1;
+  cancelFade();
+  if (audioEl) {
+    try {
+      audioEl.pause();
+      audioEl.removeAttribute('src');
+      audioEl.load();
+    } catch (_) {}
+  }
+});
