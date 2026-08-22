@@ -1,0 +1,22 @@
+# Local slideshow media
+Picture/*
+!Picture/.gitkeep
+Music/*
+!Music/.gitkeep
+
+# Alekrythae runtime / local state
+*.alek.json
+*.log
+KozmikData/
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# macOS
+.DS_Store
+
+# IDE / editor local files
+.vs/
+.vscode/
+.idea/
