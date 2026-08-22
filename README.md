@@ -20,7 +20,7 @@ Alekrythae-Slideshow-v1.0.0/
 1. Put your images in the `Picture` folder.
 2. Put your audio files in the `Music` folder.
 3. Files may be named `1`, `2`, `3`, `10`, etc. Natural sorting is used.
-4. Open `Slideshow-v1.0.0.alek` with **Alekrythae Core-v0.2.0 and above**.
+4. Open `Slideshow-v1.0.0.alek` with **Alekrythae Core**.
 5. Click the Blue Moon to start the presentation.
 
 ## Controls
